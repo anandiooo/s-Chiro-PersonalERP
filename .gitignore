@@ -1,0 +1,51 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+
+# ---- Virtual environments / conda ----
+.venv/
+venv/
+env/
+.conda/
+environment.lock.yml
+
+# ---- Environment / secrets ----
+.env
+.env.*
+!.env.example
+
+# ---- Testing / coverage ----
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# ---- IDE / editors ----
+.idea/
+.vscode/
+*.swp
+*~
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+
+# ---- Logs / local data ----
+*.log
+logs/
+*.sqlite3
+*.db
+
+# ---- Docker ----
+# (compose volumes are named; nothing to ignore by default)

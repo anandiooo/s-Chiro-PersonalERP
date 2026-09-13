@@ -1,0 +1,36 @@
+# CHIRO conda environment definition.
+#
+# Create/update with:
+#   conda env create -f environment.yml
+#   conda activate chiro
+#   conda env update -f environment.yml --prune   # to sync after changes
+#
+# Python itself is managed by conda; application libraries are installed via
+# pip for cleaner resolution of the FastAPI/SQLAlchemy stack. Tool configuration
+# (ruff / mypy / pytest) lives in pyproject.toml.
+name: chiro
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      # ---- runtime ----
+      - fastapi==0.115.6
+      - uvicorn[standard]==0.34.0
+      - pydantic==2.10.4
+      - pydantic-settings==2.7.1
+      - sqlalchemy[asyncio]==2.0.36
+      - asyncpg==0.30.0
+      - alembic==1.14.0
+      - pgvector==0.3.6
+      - greenlet==3.1.1
+      - python-json-logger==3.2.1
+      # ---- dev / test ----
+      - ruff==0.8.6
+      - mypy==1.14.1
+      - pytest==8.3.4
+      - pytest-asyncio==0.25.1
+      - httpx==0.28.1
+      - aiosqlite==0.20.0
+      - asgi-lifespan==2.1.0

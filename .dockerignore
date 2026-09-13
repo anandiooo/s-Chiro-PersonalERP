@@ -1,0 +1,37 @@
+# VCS
+.git
+.gitignore
+
+# Secrets / local env
+.env
+.env.*
+!.env.example
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local virtualenvs / conda
+.venv/
+venv/
+env/
+environment.lock.yml
+
+# Docs & meta (not needed at runtime)
+docs/
+*.md
+!README.md
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs / local data
+*.log
+logs/
+*.sqlite3

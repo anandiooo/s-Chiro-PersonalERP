@@ -1,0 +1,46 @@
+# CHIRO local / initial-VPS stack.
+#   docker compose up --build
+# Postgres uses the pgvector image so the 'vector' extension is available
+# (needed from Phase 5). Secrets come from the environment / .env at runtime.
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${CHIRO_POSTGRES_USER:-chiro}
+      POSTGRES_PASSWORD: ${CHIRO_POSTGRES_PASSWORD:-chiro_dev_password}
+      POSTGRES_DB: ${CHIRO_POSTGRES_DB:-chiro}
+    ports:
+      - "${CHIRO_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - chiro_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${CHIRO_POSTGRES_USER:-chiro} -d ${CHIRO_POSTGRES_DB:-chiro}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      CHIRO_ENV: ${CHIRO_ENV:-development}
+      CHIRO_DEBUG: ${CHIRO_DEBUG:-false}
+      CHIRO_LOG_LEVEL: ${CHIRO_LOG_LEVEL:-INFO}
+      # Inside the compose network the DB host is the service name 'db'.
+      CHIRO_POSTGRES_HOST: db
+      CHIRO_POSTGRES_PORT: 5432
+      CHIRO_POSTGRES_USER: ${CHIRO_POSTGRES_USER:-chiro}
+      CHIRO_POSTGRES_PASSWORD: ${CHIRO_POSTGRES_PASSWORD:-chiro_dev_password}
+      CHIRO_POSTGRES_DB: ${CHIRO_POSTGRES_DB:-chiro}
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+volumes:
+  chiro_pgdata:
