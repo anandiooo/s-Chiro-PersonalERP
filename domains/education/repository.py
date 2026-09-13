@@ -68,6 +68,22 @@ class AssignmentRepository(BaseRepository[Assignment]):
         )
         return list(result.scalars().all())
 
+    async def list_with_course(
+        self, *, limit: int = 200
+    ) -> list[tuple[Assignment, uuid.UUID, str]]:
+        """Every assignment with its course id and code, ordered for stable display.
+
+        Used to resolve a component named in free text ("catat nilai tugas 1"),
+        which needs the course code to disambiguate and to explain the match.
+        """
+        result = await self.session.execute(
+            select(Assignment, Course.id, Course.code)
+            .join(Course, Assignment.course_id == Course.id)
+            .order_by(Course.code.asc(), Assignment.title.asc())
+            .limit(limit)
+        )
+        return [(row[0], row[1], row[2]) for row in result.all()]
+
     async def list_upcoming(
         self, *, today: date, end: date, limit: int = 100
     ) -> list[Assignment]:
@@ -96,6 +112,18 @@ class ExamRepository(BaseRepository[Exam]):
             .order_by(Exam.exam_date.is_(None), Exam.exam_date.asc())
         )
         return list(result.scalars().all())
+
+    async def list_with_course(
+        self, *, limit: int = 200
+    ) -> list[tuple[Exam, uuid.UUID, str]]:
+        """Every exam with its course id and code (see ``AssignmentRepository``)."""
+        result = await self.session.execute(
+            select(Exam, Course.id, Course.code)
+            .join(Course, Exam.course_id == Course.id)
+            .order_by(Course.code.asc(), Exam.title.asc())
+            .limit(limit)
+        )
+        return [(row[0], row[1], row[2]) for row in result.all()]
 
     async def list_upcoming(
         self, *, today: date, end: date, limit: int = 100

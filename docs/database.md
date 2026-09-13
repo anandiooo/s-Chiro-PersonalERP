@@ -24,6 +24,7 @@ postgresql+asyncpg://user:password@host:port/database
 | `0005_assets_inventory` | `assets`, `inventory_items` |
 | `0006_memory` | `memories` — `vector(64)` + HNSW, or `JSONB`, per the same flag |
 | `0007_documents` | `documents` |
+| `0008_idempotency` | `transactions.idempotency_key` (nullable) + a unique index — a retried financial write violates the index instead of posting twice |
 
 ```bash
 python -m alembic upgrade head      # or: ./scripts/migrate.sh

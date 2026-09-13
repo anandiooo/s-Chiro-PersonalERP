@@ -24,11 +24,15 @@ from agent.planner.extraction import (
     parse_category,
     parse_date,
     parse_estimate_minutes,
+    parse_grade_score,
     parse_money,
 )
 from agent.planner.intent import Intent, IntentMatch
 
 DEFAULT_TARGET_PERCENT = Decimal("85")
+
+# (component id, kind, course id, course code, component title)
+ComponentRef = tuple[uuid.UUID, str, uuid.UUID, str, str]
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,7 @@ class PlannerFacts:
 
     accounts: tuple[tuple[uuid.UUID, str], ...] = ()
     courses: tuple[tuple[uuid.UUID, str, str], ...] = ()  # (id, code, name)
+    components: tuple[ComponentRef, ...] = ()
     today: date = field(default_factory=date.today)
 
 
@@ -97,6 +102,25 @@ def _resolve_course(text: str, facts: PlannerFacts) -> uuid.UUID | None:
     if by_name is not None:
         return by_name
     return _match_by_name(text, tuple((cid, code) for cid, code, _name in facts.courses))
+
+
+def _resolve_component(text: str, facts: PlannerFacts) -> ComponentRef | None:
+    """Resolve which graded component an utterance refers to, by title.
+
+    Matching is by the component's own title ("Tugas 1", "UTS"), and a course
+    named in the same sentence narrows the search first -- "nilai UTS Aljabar"
+    should not resolve to another course's UTS. When nothing matches, ``None``
+    comes back and the caller asks, rather than recording a score against an
+    arbitrary component (spec 34).
+    """
+    candidates = facts.components
+    course_id = _resolve_course(text, facts)
+    if course_id is not None:
+        scoped = tuple(c for c in candidates if c[2] == course_id)
+        if scoped:
+            candidates = scoped
+    matched = _match_by_name(text, tuple((c, c[4]) for c in candidates))
+    return matched
 
 
 def _target_percent(text: str) -> Decimal:
@@ -283,6 +307,47 @@ def build_plan(match: IntentMatch, text: str, facts: PlannerFacts) -> Plan:
             notes={"days": 7},
         )
 
+    if intent is Intent.RECORD_GRADE:
+        component = _resolve_component(text, facts)
+        # Titles carry digits ("Tugas 1"), so the references we did resolve are
+        # lifted out before looking for a bare score. "Catat nilai tugas 1" then
+        # has no number left to confuse with a score, while "catat nilai UTS 85"
+        # still has its 85.
+        residue = (
+            _strip_names(text, (component[4], component[3]))
+            if component is not None
+            else text
+        )
+        score = parse_grade_score(residue, allow_bare=True)
+        if score is None or component is None:
+            questions = []
+            if score is None:
+                questions.append(
+                    "Berapa nilainya? Sebutkan angkanya, misalnya "
+                    "'catat nilai UTS 85'."
+                )
+            if component is None:
+                questions.append(_component_question(facts))
+            return Plan(intent=intent, clarification=" ".join(questions))
+        return Plan(
+            intent=intent,
+            calls=(
+                PlannedCall(
+                    "education.record_grade",
+                    {
+                        "kind": component[1],
+                        "component_id": str(component[0]),
+                        "score": str(score),
+                    },
+                ),
+            ),
+            notes={
+                "course_code": component[3],
+                "component_title": component[4],
+                "score": str(score),
+            },
+        )
+
     if intent is Intent.GRADE_PROJECTION:
         course_id = _resolve_course(text, facts)
         target = _target_percent(text)
@@ -348,6 +413,34 @@ def build_plan(match: IntentMatch, text: str, facts: PlannerFacts) -> Plan:
             "'catat makan 35 ribu' atau 'task apa minggu ini?'."
         ),
     )
+
+
+def _strip_names(text: str, names: tuple[str, ...]) -> str:
+    """Blank out resolved reference names so their digits stop being ambiguous."""
+    stripped = text
+    for name in names:
+        if name:
+            stripped = re.sub(
+                rf"\b{re.escape(name)}\b", " ", stripped, flags=re.IGNORECASE
+            )
+    return stripped
+
+
+def _component_question(facts: PlannerFacts) -> str:
+    """Ask which graded component the user meant, listing what actually exists.
+
+    Naming the candidates is what makes the question answerable: "komponen yang
+    mana?" on its own leaves the user guessing at titles they cannot see.
+    """
+    if not facts.components:
+        return (
+            "Belum ada assignment atau ujian yang tercatat, jadi belum ada "
+            "komponen yang bisa dinilai."
+        )
+    titles = sorted({component[4] for component in facts.components})
+    shown = ", ".join(titles[:10])
+    more = "" if len(titles) <= 10 else f" (+{len(titles) - 10} lainnya)"
+    return f"Komponen yang mana? Yang tercatat: {shown}{more}."
 
 
 def _task_title(text: str) -> str:

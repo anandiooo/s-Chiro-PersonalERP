@@ -28,6 +28,7 @@ Telegram / HTTP
 | Memory (selective retrieval; pgvector optional) | ✅ |
 | Telegram / OpenClaw channel | ✅ |
 | Scheduler (daily priorities, reminders, weekly review) | ✅ |
+| Integrations (GitHub issues, Notion pages, Google Calendar) | ✅ off by default |
 | Frontend (Next.js) | ⬜ not started |
 | VPS deployment hardening | ⬜ not started |
 
@@ -37,19 +38,19 @@ See `TASK.md` for the phase-by-phase status and known gaps.
 
 | Check | Result | How |
 |-------|--------|-----|
-| Test suite | **338 passed** | `python -m pytest -q` |
+| Test suite | **413 passed** | `python -m pytest -q` |
 | Lint | clean | `python -m ruff check .` (ruff 0.8.6) |
-| Types | clean, 151 files | `python -m mypy .` |
-| Migration chain | `0001`→`0007` compile | `python -m alembic upgrade head --sql` |
-| Real server | boots, **50 routes**, `/health` 200 | uvicorn, lifespan + `/openapi.json` |
+| Types | clean, 166 files | `python -m mypy .` |
+| Migration chain | `0001`→`0008` compile | `python -m alembic upgrade head --sql` |
+| Real server | boots, **54 paths**, `/health` 200 | uvicorn, lifespan + `/openapi.json` |
 | Live PostgreSQL | **not yet run** | needs credentials in `.env` |
 
 The server check also confirms honest degradation: with the database unreachable,
 `/health` answers `200 {"status":"degraded","database":"unavailable"}` rather than
 crashing.
 
-**Nothing is committed to git yet.** Every file is currently untracked, so treat
-the working tree as the only copy.
+The working tree is committed as of this pass, but the live-database steps below
+are still unverified — treat the database schema as untested against a real server.
 
 ## Start Chiro
 
@@ -127,7 +128,7 @@ curl localhost:8000/health
 `degraded` / `database: unavailable` here means the API is up but step 3 or 4 did
 not take — it reports that honestly instead of crashing.
 
-The interactive API docs are at <http://localhost:8000/docs> (50 routes).
+The interactive API docs are at <http://localhost:8000/docs> (54 paths).
 
 ```bash
 curl -X POST localhost:8000/api/v1/finance/accounts \
@@ -165,13 +166,47 @@ CHIRO_SCHEDULER_ENABLED=true   # daily priorities, reminders, weekly review
 
 Enable the scheduler on **exactly one** instance, or every job runs twice.
 
+### Optional: external integrations (GitHub, Notion, Google Calendar)
+
+All three are **off by default**. While an integration is disabled its routes return
+`404`, so a half-built setup is invisible rather than half-working. Turn one on in
+`.env` and restart:
+
+```bash
+CHIRO_GITHUB_ENABLED=true
+CHIRO_GITHUB_TOKEN=ghp_...
+CHIRO_GITHUB_REPOSITORY=owner/name
+```
+
+| Integration | Env | Endpoints |
+|-------------|-----|-----------|
+| GitHub | `CHIRO_GITHUB_*` | `POST /api/v1/integrations/github/issues` (open an issue for a task), `GET` the same path to list open issues |
+| Notion | `CHIRO_NOTION_*` | `POST /api/v1/integrations/notion/pages` (append a task as a page), `GET` to list recent pages |
+| Calendar | `CHIRO_CALENDAR_*` | `POST /api/v1/integrations/calendar/events` (put a task's due date on the calendar), `GET` upcoming, `DELETE /events/{id}` |
+
+Three things worth knowing before wiring them up:
+
+- **Enabled without credentials returns `503`, and the message names what is
+  missing** — the client refuses to construct rather than failing later on a
+  request.
+- **An upstream failure is `502`**, not `500`: the vendor's outage is not reported
+  as Chiro's own fault. A task with no due date cannot be scheduled and returns
+  `422` rather than being given an invented day.
+- **The agent has no tool for any of these.** They are reachable only over the HTTP
+  API, so a chat message cannot trigger one. See
+  [`docs/security.md`](docs/security.md#access-control).
+
+Google Calendar uses an OAuth2 **refresh token** (`CHIRO_CALENDAR_REFRESH_TOKEN`),
+not a bearer token: a Google access token expires within the hour, so the client
+exchanges the refresh token and caches the result.
+
 To run the database *and* the API in Docker instead of steps 3 and 5, see
 [`docs/deployment.md`](docs/deployment.md#local--single-host-with-docker-compose).
 
 ## Tests
 
 ```bash
-python -m pytest -q     # 338 tests, no network, no API keys
+python -m pytest -q     # 413 tests, no network, no API keys
 python -m ruff check .
 python -m mypy .
 ```

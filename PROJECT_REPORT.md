@@ -10,20 +10,21 @@
 
 ## 1. Headline
 
-The backend is implemented through **Phase 6** and verified green: tests, lint, types
+The backend is implemented through **Phase 7** and verified green: tests, lint, types
 and the migration chain all pass with the project's pinned tooling. A **real
 uvicorn server** has now been started and probed, which closes the "the server
 binary was never run" gap.
 
-Three things are NOT done, and all three are risks rather than features:
+Two things are NOT done, and both are risks rather than features:
 
-1. **Nothing is committed to git** — `git log` reports no commits at all, and every
-   file in the project is untracked. This remains the highest risk.
-2. **The schema has never been applied to a real PostgreSQL.** Migration SQL
+1. **The schema has never been applied to a real PostgreSQL.** Migration SQL
    compiles and is now generated correctly in both storage modes; it has not
    executed against a server.
-3. **The container image has never been built** — Docker is not installed on the
+2. **The container image has never been built** — Docker is not installed on the
    development machine.
+
+The working tree is now committed, so the earlier "nothing is under version control"
+risk is closed. CI is written but has never run — there is no remote yet.
 
 ---
 
@@ -33,12 +34,12 @@ All commands below were run from the repository root on 2026-09-13.
 
 | Check | Command | Result |
 |-------|---------|--------|
-| Tests | `python -m pytest -q` | **338 passed** (~15 s) |
+| Tests | `python -m pytest -q` | **413 passed** (~20 s) |
 | Lint | `python -m ruff check .` | All checks passed (ruff 0.8.6) |
-| Types | `python -m mypy .` | Success — 151 source files, no issues |
-| Migrations | `python -m alembic upgrade head --sql` | `0001` → `0007`, correct in **both** pgvector modes |
-| App wiring | `tests/test_app_smoke.py` | 50 routes registered, `/health` → 200 with lifespan |
-| **Real server** | uvicorn, then `/health` + `/openapi.json` | starts, 50 routes, `/health` → `200 {"status":"degraded"}` |
+| Types | `python -m mypy .` | Success — 166 source files, no issues |
+| Migrations | `python -m alembic upgrade head --sql` | `0001` → `0008`, correct in **both** pgvector modes |
+| App wiring | `tests/test_app_smoke.py` | 54 paths registered, `/health` → 200 with lifespan |
+| **Real server** | uvicorn, then `/health` + `/openapi.json` | starts, 54 paths, `/health` → `200 {"status":"degraded"}` |
 
 The suite needs no network, no API keys and no database (in-memory SQLite; the LLM
 is mocked). `./scripts/check.sh` runs all of it.
@@ -52,14 +53,14 @@ the database unreachable it reports `{"status":"degraded","database":"unavailabl
 
 | Metric | Count |
 |--------|-------|
-| Python files | ~158 (151 type-checked; `migrations/versions` excluded from mypy) |
+| Python files | ~174 (166 type-checked; `migrations/versions` excluded from mypy) |
 | ERP domains | 7 — finance, projects, tasks, education, assets, inventory, documents |
 | Agent tools | 41 |
-| HTTP routes | 50 |
-| Alembic revisions | 7 |
-| Test modules | 23 |
-| Tests | 338 |
-| Git commits | **0** |
+| HTTP paths | 54 (82 operations) |
+| Alembic revisions | 8 |
+| Test modules | 27 |
+| Tests | 413 |
+| Git commits | 4 |
 
 ---
 
@@ -74,7 +75,7 @@ the database unreachable it reports `{"status":"degraded","database":"unavailabl
 | 4 — Telegram / OpenClaw | ✅ | allow-list that fails closed, webhook secret, two-turn approval flow |
 | 5 — Memory | ✅ | pgvector store, selective top-k retrieval, hashing embeddings |
 | 6 — Automation | ✅ | interval scheduler, 4 jobs (daily priorities, deadline reminders, spending anomalies, weekly review) |
-| 7 — Integrations | ⬜ | adapter pattern established (Telegram is the worked example); no integration implemented |
+| 7 — Integrations | ✅ | GitHub, Notion and Google Calendar; client/adapter/router each, injected transports, off by default and credential-gated |
 | 8 — Production | ⬜ | documented in `docs/deployment.md`; nothing applied to a VPS |
 | Frontend (Next.js) | ⬜ | out of scope for this pass (backend-only) |
 
@@ -121,23 +122,37 @@ re-reads the row to verify it landed.
 
 **Feature gaps (documented in `TASK.md`)**
 
+- OpenTelemetry not started.
+- CI (`.github/workflows/ci.yml`) is written but has never run — there is no remote.
+- Frontend not started.
+
+**Closed since the earlier draft of this report**
+
 - Idempotency keys for financial writes (spec §16).
-- Size-based confirmation policy for unusually large writes (spec §35 example 5) —
-  the generic approval gate covers it, a threshold policy does not exist.
-- `education.record_grade` is implemented and tested but not reachable from the
-  planner: matching "catat nilai 90" to a specific component needs resolution that
-  keyword rules cannot do reliably, and the planner refuses to guess.
-- No external integration (GitHub, Calendar, Notion, Drive).
-- Frontend not started. OpenTelemetry not started.
+- Size-based confirmation policy for unusually large writes (spec §35 example 5):
+  `CHIRO_AGENT_LARGE_WRITE_THRESHOLD` holds the write for explicit confirmation even
+  when the request arrived pre-approved.
+- `education.record_grade` is now reachable from the planner. The obstacle was not
+  intent matching but *reference* resolution: a component title contains digits
+  ("Tugas 1"), so a bare number in "catat nilai Tugas 1" is not a score. The planner
+  resolves the component first, strips its title and course code from the text, and
+  only then reads a number out of the remainder — and it still clarifies rather than
+  guesses when the component cannot be pinned down.
+- GitHub, Notion and Google Calendar integrations (§22). All three follow the
+  Telegram adapter shape (client / adapter / router), take an injectable HTTP
+  transport so the tests assert on the exact request instead of mocking the client,
+  and fail closed: `404` when disabled, `503` when enabled without credentials,
+  `502` on an upstream failure.
 
 ---
 
 ## 6. Risks and environment hazards
 
-### Highest risk: no version control
+### Version control (was the highest risk, now closed)
 
-`git log` reports no commits. ~158 files exist untracked. Any destructive command
-in the working tree is unrecoverable. **Commit before anything else.**
+`git log` reported no commits when this report was first written, with every file
+untracked. The tree is now committed. What remains is that no remote exists, so CI
+has never run and there is no off-machine backup.
 
 ### What blocks live verification on this machine
 

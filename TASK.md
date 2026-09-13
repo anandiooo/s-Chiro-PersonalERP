@@ -19,24 +19,24 @@ Legend: ✅ done · 🟡 partial/scaffold · ⬜ not started · 🔒 blocked · 
 **Ran and green** (all with the project's own pinned tools):
 
 ```bash
-python -m pytest -q                    # 338 passed in ~15s
+python -m pytest -q                    # 413 passed in ~20s
 python -m ruff check .                 # All checks passed  (ruff 0.8.6)
-python -m mypy .                       # Success: no issues found in 151 files
-python -m alembic upgrade head --sql   # 0001 -> 0007, in BOTH pgvector modes
+python -m mypy .                       # Success: no issues found in 166 files
+python -m alembic upgrade head --sql   # 0001 -> 0008, in BOTH pgvector modes
 ```
 
 A **real uvicorn server** has also been started (Phase 0's acceptance criterion):
 it ran its lifespan, emitted structured JSON logs with correlation IDs, registered
-**50 routes**, and answered `GET /health` → `200 {"status":"degraded"}` with
-`database: "unavailable"` — the honest degradation path when the DB is unreachable,
-not a crash. `/openapi.json` served 50 paths.
+the versioned routers, and answered `GET /health` → `200 {"status":"degraded"}`
+with `database: "unavailable"` — the honest degradation path when the DB is
+unreachable, not a crash. `/openapi.json` served **54 paths**.
 
 The migration check matters: it exercises the whole revision chain and compiles
 every DDL statement for PostgreSQL, which caught a real bug (see below).
 
-The suite is 338 tests, covering every domain slice, the agent pipeline end to end,
+The suite is 413 tests, covering every domain slice, the agent pipeline end to end,
 the approval flow, app wiring (`test_app_smoke.py`), memory, the Telegram channel,
-automation, and the deviation list below.
+the external integrations, automation, and the deviation list below.
 
 **Not yet run:**
 
@@ -123,13 +123,14 @@ interpreter and the version.
 | Repo bootstrap (git, env, tooling) | ✅ | conda env, ruff/mypy/pytest all green |
 | Core (config, logging, audit, enums, DB base) | ✅ | correlation IDs, async engine, shared `json_safe` audit writer |
 | Docker Compose + Dockerfile | 🟡 | written; **not built/run** (Docker unavailable in dev shell) |
-| Alembic (async) + 7 migrations | 🟡 | `0001`–`0003` verified as offline SQL earlier; `0004`–`0007` not yet |
-| FastAPI app + `/health` + 9 routers | 🟡 | all routers exercised via the ASGI test client; uvicorn never started |
+| Alembic (async) + 8 migrations | 🟡 | `0001`–`0003` verified as offline SQL earlier; `0004`–`0008` not yet |
+| FastAPI app + `/health` + 12 routers | 🟡 | all routers exercised via the ASGI test client; uvicorn never started |
 | Agent core (state, nodes, graph, registry) | ✅ | deterministic planner + optional LLM, approval resumption |
 | Domain agent tools (41 registered) | ✅ | finance, tasks, projects, education, assets, inventory |
 | Memory (pgvector optional + selective retrieval) | ✅ | both modes tested; native pgvector path unexercised (no local extension) |
 | Telegram / OpenClaw channel | ✅ | allow-list fails closed; webhook secret; two-turn approval |
 | Automation / scheduler | ✅ | opt-in; 4 jobs, failure isolation tested |
+| Integrations (GitHub / Notion / Calendar) | ✅ | off by default; credential-gated, injected transports |
 | README + `docs/` (7 files) + `scripts/` + CI | ✅ | written this pass |
 | Frontend (Next.js) | ⬜ | out of scope (backend-only) |
 | Live DB verification (migrate + real Postgres) | 🔒 | needs Docker or a reachable Postgres |
@@ -175,9 +176,9 @@ interpreter and the version.
   spending-by-category, anomalies.
 - Tests: `test_finance_service.py`, `test_finance_api.py`, `test_finance_tools.py`,
   `test_finance_extras.py` (income/transfer over HTTP, categories, anomalies, tools).
-- ⬜ Idempotency keys for financial writes (spec §16) — **still open**.
-- ⬜ Confirmation policy for unusually large writes (spec Example 5) — the approval
-  gate covers it generically; a size-based policy is not implemented.
+- ✅ Idempotency keys for financial writes (spec §16).
+- ✅ Confirmation policy for unusually large writes (spec Example 5) —
+  `CHIRO_AGENT_LARGE_WRITE_THRESHOLD`; the approval gate covers the rest.
 
 ### Projects
 - `domains/projects/` — `Project` (status, priority, progress 0–100 with CHECK,
@@ -236,13 +237,16 @@ interpreter and the version.
   `async (state, ctx) -> state` shape a LangGraph `StateGraph` node expects, so
   the orchestrator can be swapped without touching them. Rationale and the
   alternative are documented in `apps/agent/graph.py` and `docs/architecture.md`.
-- ⚠️ **`education.record_grade` is not reachable from the deterministic planner.**
-  Matching "catat nilai 90" to a specific assignment/exam needs component
-  resolution that keyword rules cannot do reliably, and the planner refuses to
-  guess. The tool itself works (tested directly); routing it needs either a
-  follow-up clarifying turn or a small LLM tool-call loop. `GRADE_PROJECTION`
-  currently absorbs `nilai`-style utterances, so "catat nilai ..." would compute a
-  projection rather than record a score — **known limitation**.
+- ✅ **`education.record_grade` is reachable from the deterministic planner.**
+  `RECORD_GRADE` is a distinct intent, matched only when a recording verb sits next
+  to a score word ("catat nilai ..."), so it no longer collides with
+  `GRADE_PROJECTION` — `"catat nilai barang"` stays an asset-status utterance.
+  The real difficulty was that component titles carry digits: in "catat nilai
+  Tugas 1", `1` is part of a title, not a score. The planner resolves the component
+  first, strips its title and course code out of the text, and only then looks for
+  a bare number in what remains. Nothing is guessed: an unresolvable component
+  produces a clarification naming what is on record, and the component's *kind* is
+  read off the resolved row rather than the wording.
 - ⬜ `agent/evaluator/` is still an empty package: intent/tool-selection/refusal
   evaluations are covered by tests, not by a separate eval harness.
 
@@ -298,10 +302,29 @@ interpreter and the version.
   one instance.
 - Tests: `test_automation.py`.
 
-## PHASE 7 — Integrations  🟡
-- `infrastructure/{github,notion,calendar}/` remain empty packages. The adapter
-  pattern is established (`telegram` is the worked example) but no integration is
-  implemented — spec §22 says to add them only when useful.
+## PHASE 7 — Integrations  ✅
+- `infrastructure/{github,notion,calendar}/` — each has the same three pieces as
+  the Telegram worked example: a `client` (transport, credentials, typed errors), an
+  `adapter` (Chiro concepts → the vendor's payload) and a `router`
+  (`/api/v1/integrations/<name>`).
+- **Every client takes an injectable `httpx` transport**, which is what makes the
+  suite honest: `tests/test_integrations.py` asserts on the *exact request that
+  would have gone out* — the title column, the OAuth2 form body, whether the access
+  token was reused instead of re-fetched. No test touches the network.
+- **All three fail closed.** Disabled → `404`; enabled without credentials → `503`
+  from a client that refuses to construct. Upstream failures are `502` (the vendor's
+  outage is not Chiro's), an unknown task is `404` *before* anything is sent.
+- `infrastructure/http.py` — one `request_json` helper: raises the caller's typed
+  error on a transport failure or an unexpected status, reports status + a body
+  snippet, never headers, and returns `None` for the empty `204` body.
+- Repositories gained `list_with_course` (assignments and exams joined to their
+  course) so the planner can resolve a grade component without N+1 queries.
+- Credentials are `repr=False` throughout, so a token cannot ride into a traceback
+  or the startup log — `test_secrets_are_kept_out_of_the_settings_repr` guards it.
+
+Spec note: §22 says *"do not implement all of these immediately"*. All three were
+requested explicitly; the cost is contained because each is off by default and
+carries no runtime dependency (no scheduler job, no startup call).
 
 ## PHASE 8 — Production  ⬜
 - Documented in `docs/deployment.md` (Docker, HTTPS via Caddy, UFW, backups,
@@ -312,11 +335,21 @@ interpreter and the version.
 
 ## Cross-cutting remaining
 - ⬜ Frontend (Next.js dashboard) — deferred; backend-only pass.
-- ⬜ Idempotency keys for financial writes (spec §16).
-- ⬜ Large-write confirmation policy (spec Example 5).
-- ⬜ `education.record_grade` not reachable from the planner (see Phase 3 notes).
 - ⬜ OpenTelemetry (structured logging + correlation IDs are in place).
+- ⚠️ `.github/workflows/ci.yml` exists (ruff → mypy → pytest → offline migration
+  chain) but has **never run**: there is no remote, so nothing has pushed to it.
+  Note it invokes tools bare (`ruff check .`), not as `python -m ruff` — correct
+  inside a clean CI venv, but worth knowing when reproducing a CI failure locally.
 - ⬜ A Postgres-backed integration test run (SQLite covers the portable paths only).
+- ⬜ `agent/evaluator/` is still an empty package (see Phase 3 notes).
+
+**Closed since the previous pass:**
+- ✅ Idempotency keys for financial writes (spec §16) — commit `Add idempotency keys
+  and a large-write confirmation policy`.
+- ✅ Large-write confirmation policy (spec Example 5) — same commit;
+  `CHIRO_AGENT_LARGE_WRITE_THRESHOLD` holds a write for explicit confirmation even
+  when the request arrived pre-approved.
+- ✅ `education.record_grade` routing (see Phase 3 notes).
 
 ---
 
@@ -342,20 +375,18 @@ interpreter and the version.
 
 ## Immediate next steps (recommended order)
 
-1. **Commit.** The tree is still untracked — 0 commits. Do this before touching
-   anything else: every step below modifies files that currently have no backup.
-2. **Unblock the DB.** Docker is not installed here, so the documented
+1. **Unblock the DB.** Docker is not installed here, so the documented
    `docker compose up -d db` path cannot run on this machine. Either install Docker,
    or write `.env` and point `CHIRO_POSTGRES_*` at the PostgreSQL 18.4 instance
    already running on `127.0.0.1:5432`, then `python -m alembic upgrade head` and
    confirm `/health` reports `connected`. Leave `CHIRO_MEMORY_PGVECTOR=false` —
    that server has no `vector` extension.
-3. **Prove the models and migrations agree**: `python -m alembic revision
+2. **Prove the models and migrations agree**: `python -m alembic revision
    --autogenerate -m "verify"` should produce an empty diff. Delete the generated
-   file afterwards.
-4. **Walk the MVP flow end to end** against that live database: create an account,
+   file afterwards. This is the one check that would catch a model/migration drift
+   across all 8 revisions at once.
+3. **Walk the MVP flow end to end** against that live database: create an account,
    then `POST /api/v1/agent/message` with `"Catat makan 35 ribu."` and read the
-   transaction back.
-5. Add idempotency keys for financial writes.
-6. Wire one real integration (GitHub or Calendar) behind an adapter.
-7. Frontend dashboard (spec §20).
+   transaction back. Then the new grade path: `"catat nilai UTS 85"`.
+4. **Push to a remote** so the CI workflow actually runs at least once.
+5. Frontend dashboard (spec §20).

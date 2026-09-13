@@ -151,6 +151,11 @@ def summarize_result(tool: str, result: dict[str, Any]) -> str:
             f"• {row.get('due_date')} {row.get('course_code')} — {row.get('title')}"
             for row in rows
         )
+    if tool == "education.record_grade":
+        return (
+            f"Nilai tercatat: {result.get('title')} "
+            f"{result.get('score')}/{result.get('max_score')}."
+        )
     if tool == "education.calculate_grade_projection":
         if result.get("already_achieved"):
             return (

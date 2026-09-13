@@ -13,12 +13,17 @@ from __future__ import annotations
 import uuid
 
 from core.logging import get_logger
-from domains.education.repository import CourseRepository
+from domains.education.models import GradeComponentKind
+from domains.education.repository import (
+    AssignmentRepository,
+    CourseRepository,
+    ExamRepository,
+)
 from domains.finance.repository import AccountRepository
 
 from agent.planner.extraction import is_affirmation, is_denial
 from agent.planner.intent import Intent, IntentMatch
-from agent.planner.planner import PlannerFacts, build_plan
+from agent.planner.planner import ComponentRef, PlannerFacts, build_plan
 from apps.agent.context import AgentContext
 from apps.agent.state import AgentState
 
@@ -127,8 +132,25 @@ async def _gather_facts(state: AgentState, ctx: AgentContext) -> PlannerFacts:
         )
 
     courses: tuple[tuple[uuid.UUID, str, str], ...] = ()
-    if state.intent is Intent.GRADE_PROJECTION:
+    components: tuple[ComponentRef, ...] = ()
+    if state.intent in {Intent.GRADE_PROJECTION, Intent.RECORD_GRADE}:
         course_rows = await CourseRepository(ctx.session).list(limit=50)
         courses = tuple((course.id, course.code, course.name) for course in course_rows)
 
-    return PlannerFacts(accounts=accounts, courses=courses, today=ctx.today)
+    if state.intent is Intent.RECORD_GRADE:
+        # Which component a score belongs to can only be resolved from the
+        # components themselves, so they are read here rather than inside the
+        # planner -- the planner stays pure and receives them as facts.
+        components = tuple(
+            (a.id, GradeComponentKind.ASSIGNMENT.value, course_id, code, a.title)
+            for a, course_id, code in await AssignmentRepository(
+                ctx.session
+            ).list_with_course()
+        ) + tuple(
+            (e.id, GradeComponentKind.EXAM.value, course_id, code, e.title)
+            for e, course_id, code in await ExamRepository(ctx.session).list_with_course()
+        )
+
+    return PlannerFacts(
+        accounts=accounts, courses=courses, components=components, today=ctx.today
+    )

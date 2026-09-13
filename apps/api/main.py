@@ -22,7 +22,10 @@ from domains.projects.router import router as projects_router
 from domains.tasks.router import router as tasks_router
 from fastapi import FastAPI, Request, Response
 from infrastructure.automation.scheduler import Scheduler
+from infrastructure.calendar.router import router as calendar_router
 from infrastructure.database.session import dispose_engine, get_session_factory
+from infrastructure.github.router import router as github_router
+from infrastructure.notion.router import router as notion_router
 from infrastructure.telegram.router import router as telegram_router
 from sqlalchemy import text
 
@@ -109,6 +112,10 @@ def create_app() -> FastAPI:
     # Agent + channel routers (the agent API is usable without any chat channel).
     app.include_router(agent_router, prefix="/api/v1")
     app.include_router(telegram_router, prefix="/api/v1")
+    # External integrations. Each one 404s until it is enabled in configuration.
+    app.include_router(github_router, prefix="/api/v1")
+    app.include_router(notion_router, prefix="/api/v1")
+    app.include_router(calendar_router, prefix="/api/v1")
 
     return app
 

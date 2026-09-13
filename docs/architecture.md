@@ -99,8 +99,11 @@ infrastructure/memory/      embeddings, memory model, store (native pgvector or
                             portable JSONB, chosen by CHIRO_MEMORY_PGVECTOR)
 infrastructure/telegram/    Bot API client, channel adapter, webhook router
 infrastructure/automation/  scheduler, jobs, notifiers
-infrastructure/{github,notion,calendar}/  reserved adapters (not implemented)
-migrations/versions/        Alembic revisions 0001..0007
+infrastructure/{github,notion,calendar}/
+                            integrations: client (transport + credentials),
+                            adapter (Chiro concepts → vendor payload), router.
+                            Each is disabled by default and 404s until enabled.
+migrations/versions/        Alembic revisions 0001..0008
 scripts/                    run / migrate / check / seed helpers
 tests/                      pytest suite (no network, no API keys)
 ```

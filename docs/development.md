@@ -57,13 +57,21 @@ or a paid API:
 | `test_education.py`, `test_assets.py`, `test_inventory.py`, `test_documents.py` | Phase 2 domains |
 | `test_agent_planner.py` | intent, extraction, planning (pure functions) |
 | `test_agent_graph.py` | the full pipeline, permissions, verification, HTTP |
+| `test_agent_record_grade.py` | grade recording: extraction, component resolution, clarification |
 | `test_approvals.py` | confirmation parsing + the pending-approval store |
 | `test_memory.py` | embeddings, store, selective retrieval, **both pgvector modes** |
 | `test_telegram.py` | parsing, access control, the two-turn approval flow |
 | `test_automation.py` | scheduler mechanics and each job |
+| `test_integrations.py` | GitHub / Notion / Calendar via a recording transport |
 | `test_skeleton_imports.py` | every package imports |
 
-338 tests, no network and no API keys required.
+413 tests, no network and no API keys required.
+
+`test_integrations.py` is worth a note: no test in it touches the network, yet it
+asserts on the exact bytes that would have been sent — the OAuth2 token body, the
+Notion title column, whether the access token was reused. Each client takes an
+injectable `httpx` transport, so the assertions are about the real code path rather
+than a mocked-out client.
 
 ### Caveat: SQLite is not PostgreSQL
 
@@ -80,7 +88,7 @@ python -m alembic revision --autogenerate -m "verify"   # the diff should be emp
 An empty autogenerate diff is the signal that the models and migrations agree.
 
 A real uvicorn server has been started and probed (`/health`, `/openapi.json` →
-50 routes), but **the migration chain has not yet been executed against a live
+54 paths), but **the migration chain has not yet been executed against a live
 PostgreSQL** — the local server exists, its credentials do not. Until that runs, a
 server-level type or constraint mismatch stays invisible.
 

@@ -36,6 +36,7 @@ class Intent(enum.StrEnum):
     TASK_DEADLINES = "task_deadlines"
     PROJECT_STATUS = "project_status"
     ACADEMIC_DEADLINES = "academic_deadlines"
+    RECORD_GRADE = "record_grade"
     GRADE_PROJECTION = "grade_projection"
     INVENTORY_STATUS = "inventory_status"
     ASSET_STATUS = "asset_status"
@@ -68,6 +69,15 @@ _RULES: tuple[tuple[Intent, str, float], ...] = (
         r"|\b(deadline|due|jatuh tempo)\b.{0,30}\b(ujian|kuliah|mata kuliah|"
         r"assignment|course)\b",
         0.75,
+    ),
+    (
+        # "catat nilai UTS 85". The recording verb must sit next to the score
+        # word, and "nilai barang" is explicitly not a score -- that phrasing
+        # belongs to ASSET_STATUS.
+        Intent.RECORD_GRADE,
+        r"\b(catat|catetin|nyatat|nyatet|input|masukin|simpan|record|update)\b"
+        r".{0,30}?\b(nilai|skor|score)\b(?!\s+barang)",
+        0.8,
     ),
     (
         Intent.GRADE_PROJECTION,

@@ -69,6 +69,42 @@ Jobs: `daily_priorities` (24 h), `deadline_reminders` (12 h),
 `spending_anomalies` (24 h), `weekly_review` (7 d). With no chat channel
 configured, output goes to the log via `LogNotifier`.
 
+## Enabling the external integrations
+
+All three are off by default and need **outbound HTTPS** from the host
+(`api.github.com`, `api.notion.com`, `oauth2.googleapis.com` /
+`www.googleapis.com`). If the firewall section below is used, those destinations
+must be reachable or the integration returns `502`.
+
+```bash
+CHIRO_GITHUB_ENABLED=true
+CHIRO_GITHUB_TOKEN=<fine-grained PAT, issues:write on that repo>
+CHIRO_GITHUB_REPOSITORY=owner/name
+
+CHIRO_NOTION_ENABLED=true
+CHIRO_NOTION_TOKEN=<internal integration token>
+CHIRO_NOTION_DATABASE_ID=<database uuid>
+CHIRO_NOTION_TITLE_PROPERTY=Name    # must match the database's title column
+
+CHIRO_CALENDAR_ENABLED=true
+CHIRO_CALENDAR_CLIENT_ID=<oauth client>
+CHIRO_CALENDAR_CLIENT_SECRET=<oauth secret>
+CHIRO_CALENDAR_REFRESH_TOKEN=<long-lived refresh token>
+```
+
+Notes that matter on a server:
+
+- **The Notion integration must be shared with the database** inside Notion, or
+  every call 404s with a Notion-side "not found" that looks like a bad id.
+- **Calendar needs a refresh token, not an access token.** Access tokens expire
+  within the hour; the client exchanges the refresh token and caches the result in
+  memory, so a container restart simply re-exchanges.
+- **Secrets stay out of the logs.** Settings render with `repr=False` on every
+  credential (including the computed `database_url`, which embeds the DB password),
+  so a startup settings dump cannot leak one.
+- A disabled integration's routes return `404`; enabled-but-unconfigured returns
+  `503` naming what is missing. Neither state is silent.
+
 ## Reverse proxy and TLS
 
 Terminate TLS at nginx or Caddy and proxy to `127.0.0.1:8000`. Example Caddy

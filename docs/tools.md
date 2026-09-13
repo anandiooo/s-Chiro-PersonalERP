@@ -71,6 +71,16 @@ Grade projection solves
 explicitly rather than raising: already achieved, impossible (> 100% required), and
 no remaining components at all.
 
+`education.record_grade` now has a deterministic planner route (`RECORD_GRADE`).
+The difficulty is that titles carry digits — in "catat nilai Tugas 1", the `1` is
+part of a title, not a score — so the planner resolves the component *first*,
+strips its title and course code from the utterance, and only then reads a number
+out of what is left. A score still has to be reachable by a signposted form
+("nilai 85", "85/100", "dapat 85") or be the last number remaining. Nothing is
+guessed: an unresolvable component returns a clarification naming what is on
+record, and the component's *kind* comes from the resolved row, so a mislabelled
+utterance cannot file an exam score against an assignment.
+
 ## Assets
 
 | Tool | Permission | Purpose |

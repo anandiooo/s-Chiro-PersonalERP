@@ -235,6 +235,76 @@ def parse_estimate_minutes(text: str) -> int | None:
 
 
 # --------------------------------------------------------------------------
+# Grades
+# --------------------------------------------------------------------------
+
+# A score must be signposted: either the score word introduces it, or an explicit
+# fraction/verb does. The upper bound is deliberately loose (a course can score
+# out of 150); ``EducationService.record_grade`` is what checks it against the
+# component's ``max_score``.
+_MAX_PLAUSIBLE_SCORE = Decimal("1000")
+
+_SCORE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # "nilai 90", "skor: 85", "score = 78"
+    re.compile(
+        r"\b(?:nilai|skor|score)\s*(?:=|:)?\s*(\d{1,3}(?:[.,]\d+)?)\b", re.IGNORECASE
+    ),
+    # "85/100"
+    re.compile(r"\b(\d{1,3}(?:[.,]\d+)?)\s*/\s*100\b"),
+    # "dapat 85", "got 85", "scored 85"
+    re.compile(
+        r"\b(?:dapat|dapet|meraih|got|scored?|earned)\s+(?:a\s+)?"
+        r"(\d{1,3}(?:[.,]\d+)?)\b",
+        re.IGNORECASE,
+    ),
+    # "= 90"
+    re.compile(r"=\s*(\d{1,3}(?:[.,]\d+)?)\b"),
+)
+
+# A loose number, for the second pass only. The lookarounds reject digits that
+# are part of a larger token, so "2026-01-05" does not offer up a score of 5.
+_BARE_NUMBER = re.compile(r"(?<![\w.,/-])(\d{1,3}(?:[.,]\d+)?)(?![\w.,/-])")
+
+
+def _acceptable_score(value: Decimal) -> bool:
+    return Decimal(0) <= value <= _MAX_PLAUSIBLE_SCORE
+
+
+def parse_grade_score(text: str, *, allow_bare: bool = False) -> Decimal | None:
+    """Extract the score to record from "catat nilai UTS 85", or ``None``.
+
+    A score must be signposted -- the score word introduces it, or an explicit
+    fraction or verb does. A bare number is NOT taken as the score by default:
+    "catat nilai tugas 1" names a component, it does not mean a score of 1, and
+    asking "berapa nilainya?" costs the user one question while guessing costs
+    them a wrong grade in the record that grade projection is computed from
+    (spec 34).
+
+    ``allow_bare`` relaxes that for a second pass. It is for text that has
+    already had its resolved references -- the component title, the course code --
+    removed, so the digits left over are the user's own score rather than part of
+    a name. It takes the last such number: "catat nilai UTS 85" stripped of "UTS"
+    leaves the 85.
+    """
+    if not text:
+        return None
+    for pattern in _SCORE_PATTERNS:
+        match = pattern.search(text)
+        if match is None:
+            continue
+        value = _to_decimal(match.group(1), has_suffix=False)
+        if _acceptable_score(value):
+            return value
+    if not allow_bare:
+        return None
+    for raw in reversed(_BARE_NUMBER.findall(text)):
+        value = _to_decimal(raw, has_suffix=False)
+        if _acceptable_score(value):
+            return value
+    return None
+
+
+# --------------------------------------------------------------------------
 # Confirmation phrases
 # --------------------------------------------------------------------------
 

@@ -8,10 +8,17 @@ restrictive and the dangerous paths are explicit.
 - All secrets come from the environment via `pydantic-settings` with the `CHIRO_`
   prefix; nothing is hardcoded and `.env` is git-ignored.
 - `.env.example` contains placeholders only.
-- Secret fields (`llm_api_key`, `telegram_bot_token`, `telegram_webhook_secret`)
-  are declared with `repr=False`, so they cannot leak through a settings dump.
+- Secret fields (`llm_api_key`, `telegram_bot_token`, `telegram_webhook_secret`,
+  `github_token`, `notion_token`, `calendar_client_secret`, `calendar_refresh_token`,
+  `postgres_password`) are declared with `repr=False`, so they cannot leak through a
+  settings dump — which matters because settings are logged at startup.
+  `database_url` is a computed field that *contains* the password, so it carries
+  `repr=False` too. `tests/test_integrations.py` asserts this directly.
 - The Telegram client never logs its token; the OpenAI-compatible provider never
-  logs request headers.
+  logs request headers. Every integration client overrides `__repr__`, and
+  `infrastructure/http.py` reports an upstream failure as status + a 200-character
+  body snippet, never the request headers — a token in a traceback is a token in a
+  log file.
 - `.dockerignore` keeps `.env`, `.git` and caches out of images.
 
 ## Access control
@@ -30,6 +37,18 @@ restrictive and the dangerous paths are explicit.
 - a caller may *request* a permission level, but it is clamped by
   `CHIRO_AGENT_MAX_PERMISSION` (default `execute`). An HTTP caller cannot
   self-grant `AUTONOMOUS`, and therefore cannot reach destructive tools.
+
+**External integrations** (`infrastructure/{github,notion,calendar}/`):
+
+- each is **disabled by default**; a disabled integration's routes return `404`, so
+  it is invisible rather than merely forbidden;
+- each client **refuses to construct without its credentials**, and the router turns
+  that into `503` — a half-configured integration fails loudly at the boundary
+  instead of silently doing nothing;
+- an upstream rejection becomes a typed error and a `502`; the vendor's outage is
+  not reported as Chiro's own failure;
+- the agent has **no tool** for any of them. They are reachable only over the HTTP
+  API, so an integration cannot be triggered by a chat message.
 
 ## Permissions and approval
 
@@ -92,8 +111,9 @@ tools remain unreachable either way.
 ## Shell and external services
 
 Chiro does **not** expose shell access to the agent, and there is no tool that
-executes arbitrary commands. External integrations (`infrastructure/github`,
-`notion`, `calendar`) are adapter stubs and are not wired to the agent.
+executes arbitrary commands. The external integrations (`infrastructure/github`,
+`notion`, `calendar`) are reachable only through their own HTTP routers and are
+deliberately **not exposed as agent tools** (see Access control above).
 
 ## Audit
 

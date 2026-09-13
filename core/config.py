@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = 5432
     postgres_user: str = "chiro"
-    postgres_password: str = "chiro_dev_password"
+    postgres_password: str = Field(default="chiro_dev_password", repr=False)
     postgres_db: str = "chiro"
 
     # ---- Agent policy ----
@@ -99,6 +99,9 @@ class Settings(BaseSettings):
     notion_enabled: bool = False
     notion_token: str = Field(default="", repr=False)
     notion_database_id: str = ""  # the database entries are appended to
+    # A Notion database's title column is named by whoever created it, and the API
+    # requires the exact name, so it is configuration rather than a guess.
+    notion_title_property: str = "Name"
     notion_api_version: str = "2022-06-28"
     notion_base_url: str = "https://api.notion.com/v1"
 
@@ -124,7 +127,9 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 30.0
     llm_max_output_tokens: int = 1024
 
-    @computed_field  # type: ignore[prop-decorator]
+    # ``repr=False`` because the URL embeds the password, and settings are logged
+    # at startup -- a credential must not ride into the log file (spec 25).
+    @computed_field(repr=False)  # type: ignore[prop-decorator]
     @property
     def database_url(self) -> str:
         """Async SQLAlchemy URL (asyncpg driver).

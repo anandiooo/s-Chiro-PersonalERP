@@ -44,6 +44,10 @@ matches, and only if a provider is configured.
 - **dates** — `besok`, `lusa`, `minggu depan`, `3 hari lagi`, weekday names, ISO
   dates.
 - **duration** — `3 jam`, `90 menit`.
+- **scores** — `nilai 85`, `85/100`, `dapat 85`. A bare number is deliberately *not*
+  a score: in "catat nilai Tugas 1" the `1` belongs to the component title. The
+  planner resolves the component first, strips its title out of the utterance, and
+  only then reads a number from what remains.
 
 ## Planning
 
