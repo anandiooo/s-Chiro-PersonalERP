@@ -50,6 +50,17 @@ class TransactionRepository(BaseRepository[Transaction]):
         )
         return list(result.scalars().all())
 
+    async def get_by_idempotency_key(self, key: str) -> Transaction | None:
+        """Find the transaction already posted under ``key`` (spec 16).
+
+        Used to make a retried financial write a no-op that returns the original
+        transaction instead of posting a duplicate.
+        """
+        result = await self.session.execute(
+            select(Transaction).where(Transaction.idempotency_key == key).limit(1)
+        )
+        return result.scalars().first()
+
     async def get_balance(self, account_id: uuid.UUID) -> Decimal:
         """Compute an account balance in SQL.
 

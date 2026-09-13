@@ -4,10 +4,13 @@ All monetary logic lives here (spec RULE 4/5), uses ``Decimal``, records audit
 entries for state-changing actions (spec 14), and VERIFIES writes by re-reading
 the persisted row before reporting success (spec 15).
 
+Financial writes are also idempotent when the caller supplies a key (spec 16): a
+retried request replays the original transaction instead of posting a second one.
+
 The service operates within the caller's session/transaction; the session
 dependency commits on success and rolls back on error.
 
-Spec reference: sections 7.1, 9, 14, 15.
+Spec reference: sections 7.1, 9, 14, 15, 16.
 """
 
 from __future__ import annotations
@@ -15,7 +18,10 @@ from __future__ import annotations
 import uuid
 from datetime import date as date_type
 from decimal import Decimal
+from typing import Any
 
+from core.logging import get_logger
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from domains.finance.audit import write_audit
@@ -36,10 +42,23 @@ from domains.finance.schemas import (
 
 _CENTS = Decimal("0.01")
 
+logger = get_logger("chiro.finance")
+
 
 def _money(value: Decimal) -> Decimal:
     """Normalize a monetary value to 2 decimal places (dialect-independent)."""
     return Decimal(value).quantize(_CENTS)
+
+
+def _normalize_key(key: str | None) -> str | None:
+    """Treat a blank idempotency key as absent.
+
+    Otherwise ``""`` would be a real key that the first caller claims, and every
+    later blank-keyed write would replay that unrelated transaction.
+    """
+    if key is None:
+        return None
+    return key.strip() or None
 
 
 class FinanceError(Exception):
@@ -79,7 +98,18 @@ class FinanceService:
         return account
 
     # ---- Transactions ----
-    async def create_expense(self, data: ExpenseCreate) -> Transaction:
+    async def create_expense(
+        self, data: ExpenseCreate, *, idempotency_key: str | None = None
+    ) -> Transaction:
+        key = _normalize_key(idempotency_key)
+        expected = {
+            "amount": _money(data.amount),
+            "account_id": data.account_id,
+            "transaction_type": TransactionType.EXPENSE,
+        }
+        replay = await self._replay(key, expected=expected)
+        if replay is not None:
+            return replay
         await self._require_account(data.account_id)
         txn = Transaction(
             date=data.date or date_type.today(),
@@ -89,13 +119,27 @@ class FinanceService:
             transaction_type=TransactionType.EXPENSE,
             account_id=data.account_id,
             extra_data={},
+            idempotency_key=key,
         )
-        await self.transactions.add(txn)
+        persisted = await self._insert(txn, key=key, expected=expected)
+        if persisted is not txn:
+            return persisted
         return await self._finalize_transaction(
             txn, action="finance.create_expense", arguments=data.model_dump(mode="json")
         )
 
-    async def create_income(self, data: IncomeCreate) -> Transaction:
+    async def create_income(
+        self, data: IncomeCreate, *, idempotency_key: str | None = None
+    ) -> Transaction:
+        key = _normalize_key(idempotency_key)
+        expected = {
+            "amount": _money(data.amount),
+            "account_id": data.account_id,
+            "transaction_type": TransactionType.INCOME,
+        }
+        replay = await self._replay(key, expected=expected)
+        if replay is not None:
+            return replay
         await self._require_account(data.account_id)
         txn = Transaction(
             date=data.date or date_type.today(),
@@ -105,16 +149,31 @@ class FinanceService:
             transaction_type=TransactionType.INCOME,
             account_id=data.account_id,
             extra_data={},
+            idempotency_key=key,
         )
-        await self.transactions.add(txn)
+        persisted = await self._insert(txn, key=key, expected=expected)
+        if persisted is not txn:
+            return persisted
         return await self._finalize_transaction(
             txn, action="finance.create_income", arguments=data.model_dump(mode="json")
         )
 
-    async def create_transfer(self, data: TransferCreate) -> Transaction:
+    async def create_transfer(
+        self, data: TransferCreate, *, idempotency_key: str | None = None
+    ) -> Transaction:
         """Record a transfer. It is NOT income/expense (spec 7.1)."""
         if data.from_account_id == data.to_account_id:
             raise FinanceError("transfer source and destination must differ")
+        key = _normalize_key(idempotency_key)
+        expected = {
+            "amount": _money(data.amount),
+            "account_id": data.from_account_id,
+            "counterparty_account_id": data.to_account_id,
+            "transaction_type": TransactionType.TRANSFER,
+        }
+        replay = await self._replay(key, expected=expected)
+        if replay is not None:
+            return replay
         await self._require_account(data.from_account_id)
         await self._require_account(data.to_account_id)
         txn = Transaction(
@@ -126,11 +185,67 @@ class FinanceService:
             account_id=data.from_account_id,
             counterparty_account_id=data.to_account_id,
             extra_data={},
+            idempotency_key=key,
         )
-        await self.transactions.add(txn)
+        persisted = await self._insert(txn, key=key, expected=expected)
+        if persisted is not txn:
+            return persisted
         return await self._finalize_transaction(
             txn, action="finance.create_transfer", arguments=data.model_dump(mode="json")
         )
+
+    # ---- Idempotency (spec 16) ----
+    async def _replay(
+        self, key: str | None, *, expected: dict[str, Any]
+    ) -> Transaction | None:
+        """Return the transaction already posted under ``key``, if any.
+
+        Reusing a key with the SAME request is a retry, and replays. Reusing it
+        with a DIFFERENT amount or account is a client bug: silently returning the
+        old transaction would swallow a write the caller believes happened, so it
+        is rejected instead of guessed at.
+        """
+        if key is None:
+            return None
+        existing = await self.transactions.get_by_idempotency_key(key)
+        if existing is None:
+            return None
+        mismatch = sorted(
+            field
+            for field, value in expected.items()
+            if getattr(existing, field) != value
+        )
+        if mismatch:
+            raise FinanceError(
+                f"idempotency key {key!r} was already used for a different "
+                f"transaction (differs on: {', '.join(mismatch)})"
+            )
+        logger.info("finance.idempotent_replay", extra={"key": key})
+        return existing
+
+    async def _insert(
+        self, txn: Transaction, *, key: str | None, expected: dict[str, Any]
+    ) -> Transaction:
+        """Insert ``txn``, resolving a concurrent duplicate on the same key.
+
+        The lookup in ``_replay`` cannot be sufficient on its own: two requests
+        can both find nothing and then both try to insert. The unique index is
+        what makes that safe -- the loser is stopped by the database and re-reads
+        the winner. A SAVEPOINT contains the failure so the caller's transaction
+        survives it, which a plain rollback would not.
+        """
+        if key is None:
+            await self.transactions.add(txn)
+            return txn
+        try:
+            async with self.session.begin_nested():
+                await self.transactions.add(txn)
+        except IntegrityError:
+            winner = await self._replay(key, expected=expected)
+            if winner is None:
+                raise
+            return winner
+        return txn
 
     async def _finalize_transaction(
         self, txn: Transaction, *, action: str, arguments: dict

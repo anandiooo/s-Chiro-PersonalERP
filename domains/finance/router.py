@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from infrastructure.database.session import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,10 +63,18 @@ async def list_accounts(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_expense(
-    payload: ExpenseCreate, service: FinanceService = Depends(get_service)
+    payload: ExpenseCreate,
+    service: FinanceService = Depends(get_service),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> TransactionRead:
+    """Post an expense.
+
+    Supply an ``Idempotency-Key`` header to make a retry safe: repeating the
+    request with the same key replays the original transaction instead of
+    posting a second one (spec 16).
+    """
     try:
-        txn = await service.create_expense(payload)
+        txn = await service.create_expense(payload, idempotency_key=idempotency_key)
     except FinanceError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     return TransactionRead.model_validate(txn)
@@ -78,10 +86,13 @@ async def create_expense(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_income(
-    payload: IncomeCreate, service: FinanceService = Depends(get_service)
+    payload: IncomeCreate,
+    service: FinanceService = Depends(get_service),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> TransactionRead:
+    """Post income. See ``/transactions/expense`` for the idempotency contract."""
     try:
-        txn = await service.create_income(payload)
+        txn = await service.create_income(payload, idempotency_key=idempotency_key)
     except FinanceError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     return TransactionRead.model_validate(txn)
@@ -93,10 +104,13 @@ async def create_income(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_transfer(
-    payload: TransferCreate, service: FinanceService = Depends(get_service)
+    payload: TransferCreate,
+    service: FinanceService = Depends(get_service),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> TransactionRead:
+    """Record a transfer. See ``/transactions/expense`` for the idempotency contract."""
     try:
-        txn = await service.create_transfer(payload)
+        txn = await service.create_transfer(payload, idempotency_key=idempotency_key)
     except FinanceError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     return TransactionRead.model_validate(txn)

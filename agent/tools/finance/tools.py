@@ -49,6 +49,12 @@ class CreateExpenseArgs(BaseModel):
     date: date_type | None = Field(
         default=None, description="Defaults to today when omitted."
     )
+    idempotency_key: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional dedupe key. Repeating a call with the same key "
+        "replays the original transaction instead of posting a duplicate.",
+    )
 
 
 class CreateExpenseTool(Tool[CreateExpenseArgs]):
@@ -70,7 +76,8 @@ class CreateExpenseTool(Tool[CreateExpenseArgs]):
                 category=args.category,
                 description=args.description,
                 date=args.date,
-            )
+            ),
+            idempotency_key=args.idempotency_key,
         )
         return {
             "success": True,
@@ -89,6 +96,12 @@ class CreateIncomeArgs(BaseModel):
     category: str | None = Field(default=None, max_length=80)
     description: str | None = None
     date: date_type | None = None
+    idempotency_key: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional dedupe key. Repeating a call with the same key "
+        "replays the original transaction instead of posting a duplicate.",
+    )
 
 
 class CreateIncomeTool(Tool[CreateIncomeArgs]):
@@ -110,7 +123,8 @@ class CreateIncomeTool(Tool[CreateIncomeArgs]):
                 category=args.category,
                 description=args.description,
                 date=args.date,
-            )
+            ),
+            idempotency_key=args.idempotency_key,
         )
         return {
             "success": True,
@@ -129,6 +143,12 @@ class CreateTransferArgs(BaseModel):
     amount: Decimal = Field(gt=0)
     description: str | None = None
     date: date_type | None = None
+    idempotency_key: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional dedupe key. Repeating a call with the same key "
+        "replays the original transaction instead of posting a duplicate.",
+    )
 
 
 class CreateTransferTool(Tool[CreateTransferArgs]):
@@ -156,7 +176,8 @@ class CreateTransferTool(Tool[CreateTransferArgs]):
                 amount=args.amount,
                 description=args.description,
                 date=args.date,
-            )
+            ),
+            idempotency_key=args.idempotency_key,
         )
         return {
             "success": True,

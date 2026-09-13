@@ -111,6 +111,11 @@ class Transaction(BaseModel):
 
     extra_data: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
 
+    # Optional caller-supplied dedupe key (spec 16). Unique when present, so a
+    # retried financial write cannot post the same transaction twice. NULLs stay
+    # distinct in a PostgreSQL unique index, so key-less writes never collide.
+    idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
     account: Mapped[Account] = relationship(
         back_populates="transactions",
         foreign_keys=[account_id],
@@ -121,4 +126,5 @@ class Transaction(BaseModel):
         Index("ix_transactions_account_id", "account_id"),
         Index("ix_transactions_category", "category"),
         Index("ix_transactions_type", "transaction_type"),
+        Index("uq_transactions_idempotency_key", "idempotency_key", unique=True),
     )
