@@ -1,17 +1,37 @@
+
 """Agent graph / runner (Phase 3).
 
-Implements the flow from spec section 8 as an explicit pipeline:
+Orchestrates a single agent turn through an explicit, sequential pipeline:
 
-    UNDERSTAND -> RETRIEVE CONTEXT -> DECIDE/PLAN -> CHECK PERMISSIONS
-        -> EXECUTE -> VERIFY -> (RETRY once, if safe) -> RESPOND -> MEMORY UPDATE
+    UNDERSTAND
+        -> RETRIEVE CONTEXT
+        -> DECIDE / PLAN
+        -> CHECK PERMISSIONS
+        -> EXECUTE
+        -> VERIFY
+        -> RECOVER (bounded retries for eligible failures)
+        -> RESPOND
+        -> MEMORY UPDATE
 
-Why an explicit pipeline rather than an imported graph engine: every node here is
-an ordinary ``async (state, ctx) -> state`` function, which is exactly the
-contract a LangGraph ``StateGraph`` node has. The orchestration is a dozen lines
-of readable control flow, it has no extra dependency, and it is fully testable
-without a model in the loop (spec RULE 12: prefer simple architecture that works).
-Swapping the orchestrator later means wiring these same functions into a
-``StateGraph``; no node changes.
+Architecture:
+    - Each node is an independently testable async state transition.
+    - AgentRunner owns orchestration, not individual node implementations.
+    - AgentContext provides turn-scoped dependencies and execution policy.
+    - AgentState carries the mutable state shared across pipeline stages.
+    - Recovery delegates retry eligibility to the verification subsystem.
+
+Design rationale:
+    The orchestration remains explicit rather than introducing a graph-engine
+    dependency. The node contract is compatible in shape with a LangGraph
+    StateGraph node, allowing future orchestration changes without requiring
+    node-level rewrites, subject to adapter and state-schema compatibility.
+
+Behavioral contract:
+    - Pipeline stages execute in their existing order.
+    - Caller-provided overrides take precedence over context defaults.
+    - Retries are bounded by ctx.max_retries and delegated to retryable_indices.
+    - Superseded tool results are removed before retry execution.
+    - The final state is returned after response generation and memory update.
 
 Spec reference: sections 8, 15, 16, 36 (RULES 3, 5, 7, 12).
 """
@@ -42,13 +62,18 @@ logger = get_logger("chiro.agent")
 
 
 class AgentRunner:
-    """Runs one agent turn against an ``AgentContext``.
+    """Coordinate the execution of one agent turn.
 
-    One runner per turn: it holds no state between turns, so concurrent requests
-    cannot leak state into each other.
+    The runner is intentionally stateless across turns. All turn-specific
+    information is held in AgentState, while shared dependencies and execution
+    policy are supplied through AgentContext.
+
+    This separation keeps orchestration independently testable and prevents
+    the runner itself from retaining mutable turn state across requests.
     """
 
     def __init__(self, context: AgentContext) -> None:
+        """Initialize the runner with its execution context."""
         self.context = context
 
     async def run(
@@ -61,13 +86,32 @@ class AgentRunner:
         approved: bool | None = None,
         state: AgentState | None = None,
     ) -> AgentState:
-        """Execute the full pipeline and return the final state.
+        """Execute the agent pipeline and return its final state.
 
-        ``granted``/``approved`` override the context defaults for this turn; they
-        come from the caller (channel/permission policy), never from the model.
+        Execution proceeds through understanding, context retrieval, planning,
+        authorization, tool execution, verification, recovery, response
+        generation, and memory update.
+
+        Args:
+            user_input: The current user message.
+            user_id: Optional user identifier overriding the context default.
+            conversation_id: Optional conversation identifier overriding the
+                context default.
+            granted: Optional permission-level override for this turn.
+            approved: Optional approval-state override for this turn.
+            state: Optional existing state to continue from.
+
+        Returns:
+            The AgentState after the complete pipeline has executed.
+
+        Notes:
+            Permission and approval overrides are supplied by the caller.
+            They are not derived from model-generated output.
         """
         ctx = self.context
         turn = state or AgentState(user_input=user_input)
+
+        # Resolve turn identity and execution policy.
         turn.user_input = user_input
         turn.user_id = user_id or ctx.user_id
         turn.conversation_id = conversation_id or ctx.conversation_id
@@ -75,13 +119,18 @@ class AgentRunner:
         turn.granted = ctx.granted if granted is None else granted
         turn.approved = ctx.approved if approved is None else approved
 
+        # Execute the deterministic orchestration sequence.
         await understand(turn, ctx)
         await retrieve_context(turn, ctx)
         await plan(turn, ctx)
         await check_permissions(turn, ctx)
         await execute(turn, ctx)
         await verify(turn, ctx)
+
+        # Attempt bounded recovery for eligible tool failures.
         await self._recover(turn, ctx)
+
+        # Finalize the user-facing response and persist memory updates.
         await respond(turn, ctx)
         await memory_update(turn, ctx)
 
@@ -93,16 +142,36 @@ class AgentRunner:
                 "errors": len(turn.errors),
             },
         )
+
         return turn
 
-    async def _recover(self, state: AgentState, ctx: AgentContext) -> None:
-        """Retry failed non-destructive calls, at most ``ctx.max_retries`` times."""
+    async def _recover(
+        self,
+        state: AgentState,
+        ctx: AgentContext,
+    ) -> None:
+        """Retry eligible failed tool calls within the configured retry budget.
+
+        Retry eligibility is determined by retryable_indices, keeping recovery
+        policy centralized in the verification subsystem.
+
+        Each retry reconstructs PlannedCall objects from the original tool
+        results, removes the superseded results, executes the eligible calls,
+        and verifies the updated state.
+
+        The method stops when no retryable calls remain or the retry budget
+        has been exhausted.
+        """
         attempts = 0
+
         while attempts < ctx.max_retries:
             indices = retryable_indices(state, ctx)
+
             if not indices:
                 return
+
             attempts += 1
+
             calls = [
                 PlannedCall(
                     tool=state.tool_results[index].tool,
@@ -110,11 +179,21 @@ class AgentRunner:
                 )
                 for index in indices
             ]
-            state.metadata.setdefault("retries", []).append([c.tool for c in calls])
-            # Drop the superseded attempts so verification reflects the latest try.
+
+            # Record the retry attempt for later diagnostics.
+            state.metadata.setdefault("retries", []).append(
+                [call.tool for call in calls]
+            )
+
+            # Remove superseded results before executing replacement attempts.
             for index in sorted(indices, reverse=True):
                 del state.tool_results[index]
-            logger.info("agent.recover", extra={"tools": [c.tool for c in calls]})
+
+            logger.info(
+                "agent.recover",
+                extra={"tools": [call.tool for call in calls]},
+            )
+
             await execute(state, ctx, calls)
             await verify(state, ctx)
 
@@ -133,7 +212,13 @@ def build_context(
     source: str = "agent",
     max_retries: int = 1,
 ) -> AgentContext:
-    """Convenience constructor for an ``AgentContext`` with sensible defaults."""
+    """Construct an AgentContext with the default dependency configuration.
+
+    Explicitly supplied dependencies take precedence over their defaults.
+    The resulting context centralizes database access, tool registration,
+    model and memory providers, approval handling, identity, permissions,
+    and retry configuration for a single agent execution environment.
+    """
     return AgentContext(
         session=session,
         registry=registry or default_registry(),
